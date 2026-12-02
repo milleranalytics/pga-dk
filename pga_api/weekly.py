@@ -57,6 +57,11 @@ def refresh() -> pd.DataFrame:
 
 # ---------------------------------------------------------------- 2. this week
 
+# Event numbers (last three digits of the tournament id) that look like an
+# individual stroke-play event but have no DraftKings slate.
+NO_SLATE = ["088"]   # PGA TOUR Q-School presented by Korn Ferry
+
+
 @dataclass
 class Week:
     tournament_id: str
@@ -86,9 +91,18 @@ def this_week(pick: str | None = None, within_days: int = 7) -> Week:
                & (ev["end_date"] >= today)]
     # An upcoming event has no format yet; its past editions do. The Presidents
     # Cup's strong field would otherwise win the week with no DraftKings slate.
-    num = ev["tournament_id"].str[-3:]
-    past = ev[ev["kind"] != "upcoming"].assign(num=num).sort_values("end_date").groupby("num")["kind"].last()
-    cands = cands[cands["tournament_id"].str[-3:].map(past).fillna("stroke") == "stroke"]
+    # Individual 72-hole events qualify: 'stroke', and the 'exhibition' ones with
+    # four rounds of player scores (Hero, Olympics). Team shootouts and Grant
+    # Thornton post three rounds of team scores; Ryder/Presidents Cup post none.
+    # Q-School is four individual rounds too, but DraftKings runs no slate for it.
+    nrounds = _read("rounds").groupby("tournament_id")["round"].nunique()
+    past = ev[ev["kind"] != "upcoming"].assign(
+        num=ev["tournament_id"].str[-3:],
+        individual=lambda d: (d["kind"] == "stroke") | ((d["kind"] == "exhibition")
+                             & (d["tournament_id"].map(nrounds) == 4)))
+    past = past.sort_values("end_date").groupby("num")["individual"].last()
+    past[NO_SLATE] = False
+    cands = cands[cands["tournament_id"].str[-3:].map(past).fillna(True).astype(bool)]
     if pick:
         cands = ev[ev["tournament_id"] == pick]
     if cands.empty:
